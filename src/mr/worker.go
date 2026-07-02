@@ -1,11 +1,14 @@
 package mr
 
-import "fmt"
-import "log"
-import "net/rpc"
-import "hash/fnv"
-import "os"
-
+import (
+	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"log"
+	"net/rpc"
+	"os"
+	"time"
+)
 
 // Map functions return a slice of KeyValue.
 type KeyValue struct {
@@ -23,44 +26,84 @@ func ihash(key string) int {
 
 var coordSockName string // socket for coordinator
 
-
 // main/mrworker.go calls this function.
 func Worker(sockname string, mapf func(string, string) []KeyValue,
 	reducef func(string, []string) string) {
 
 	coordSockName = sockname
 
-	// Your worker implementation here.
-
-	// uncomment to send the Example RPC to the coordinator.
-	// CallExample()
+	for {
+		workerreply := getTask()
+		switch workerreply.TaskType {
+		case MapTask:
+			doMap(workerreply, mapf)
+		case ReduceTask:
+			doReduce(workerreply)
+		case WaitTask:
+			time.Sleep(1 * time.Second)
+		case DoneTask:
+			return
+		}
+	}
 
 }
 
-// example function to show how to make an RPC call to the coordinator.
-//
-// the RPC argument and reply types are defined in rpc.go.
-func CallExample() {
+func doMap(worker GetTaskReply, mapf func(string, string) []KeyValue) {
+	data, err := os.ReadFile(worker.Filename)
+	if err != nil {
+		log.Fatalf("Got an error readin the file:%v", err)
+	}
 
-	// declare an argument structure.
-	args := ExampleArgs{}
+	kva := mapf(worker.Filename, string(data))
+	buckets := make([][]KeyValue, worker.NReduce)
 
-	// fill in the argument(s).
-	args.X = 99
+	for _, kv := range kva {
+		b := ihash(kv.Key) % worker.NReduce
+		buckets[b] = append(buckets[b], kv)
+	}
 
-	// declare a reply structure.
-	reply := ExampleReply{}
+	for y := 0; y < worker.NReduce; y++ {
+		tmpfile, err := os.CreateTemp(".", "mr-tmp-*")
+		if err != nil {
+			log.Fatal("Error in creating temp file")
+		}
 
-	// send the RPC request, wait for the reply.
-	// the "Coordinator.Example" tells the
-	// receiving server that we'd like to call
-	// the Example() method of struct Coordinator.
-	ok := call("Coordinator.Example", &args, &reply)
-	if ok {
-		// reply.Y should be 100.
-		fmt.Printf("reply.Y %v\n", reply.Y)
-	} else {
-		fmt.Printf("call failed!\n")
+		enc := json.NewEncoder(tmpfile)
+
+		for _, kv := range buckets[y] {
+			enc.Encode(&kv)
+		}
+
+		tmpfile.Close()
+		os.Rename(tmpfile.Name(), fmt.Sprintf("mr-%d-%d", worker.TaskID, y))
+	}
+
+	reportTask(worker.TaskType, worker.TaskID)
+
+	fmt.Printf("map produced %d pairs\n", len(kva))
+}
+func doReduce(worker GetTaskReply) {}
+
+func getTask() GetTaskReply {
+	args := GetTaskArgs{}
+
+	reply := GetTaskReply{}
+
+	ok := call("Coordinator.GetTask", &args, &reply)
+	if !ok {
+		fmt.Println("Got an error in calling the coordinator")
+	}
+	return reply
+}
+
+func reportTask(taskType int, taskID int) {
+	args := ReportTaskArgs{TaskType: taskType, TaskID: taskID}
+
+	reply := ReportTaskReply{}
+
+	ok := call("Coordinator.ReportTask", &args, &reply)
+	if !ok {
+		fmt.Println("Got an error in calling the coordinator")
 	}
 }
 
@@ -78,6 +121,7 @@ func call(rpcname string, args interface{}, reply interface{}) bool {
 	if err := c.Call(rpcname, args, reply); err == nil {
 		return true
 	}
+
 	log.Printf("%d: call failed err %v", os.Getpid(), err)
 	return false
 }
