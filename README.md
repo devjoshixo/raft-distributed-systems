@@ -20,13 +20,14 @@ streak is the metric.
 |---|---|---|
 | Lab 1 — MapReduce coordinator | **Done** | task assignment, map/reduce phase tracking, crash detection |
 | Lab 1 — MapReduce worker (map phase) | **Done** | read → map → partition → crash-safe write → report |
-| Lab 1 — MapReduce worker (reduce phase) | **In progress** | `doReduce` next: read a column → group by key → reduce → `mr-out-Y` |
-| Lab 2 — Key/Value store | Planned | |
+| Lab 1 — MapReduce worker (reduce phase) | **Done** | read a column → sort → group by key → reduce → crash-safe `mr-out-Y` |
+| Lab 2 — Key/Value store | **In progress** | client/clerk + server, at-most-once semantics |
 | Lab 3 — Raft (2A–2C) | Planned | leader election → log replication → persistence |
 | Flagship — a system on my own Raft | Planned | after the labs |
 
-**Right now:** the map half of MapReduce is implemented and builds clean. The reduce
-half is being wired up, so the end-to-end test suite is not green yet.
+**Right now:** Lab 1 is complete — the full MapReduce pipeline (map, shuffle, reduce,
+crash recovery) passes all 7 tests under `-race -count=5`. Lab 2 (Key/Value store) is
+underway.
 
 ---
 
@@ -132,7 +133,12 @@ task is safe.
   by-reference, so a helper returns the struct rather than the `ok` bool; the RPC method
   name is a string like `"Coordinator.GetTask"`.
 - **Verification over vibes.** The point of each rung is to be able to argue *why* it's
-  correct under crashes and concurrency — not just to see a green check.
+  correct under crashes and concurrency — not just to see a green check. Concrete payoff:
+  all tests passed, but digging into the coordinator I found it handing the *same* reduce
+  task to multiple workers. It stayed correct anyway — reduce is deterministic and output
+  lands via atomic rename, so duplicate work is harmless, not corrupting. Real systems
+  don't *prevent* redundant work; they make it *safe*. Fixed the bug regardless, since it
+  had also silently broken crash-recovery for reduce tasks.
 
 ---
 
@@ -143,7 +149,7 @@ The lab code I own lives in `src/mr/`:
 | File | Responsibility |
 |---|---|
 | `src/mr/coordinator.go` | Task assignment, map/reduce phase tracking, crash detection and reassignment, done-check |
-| `src/mr/worker.go` | Worker loop, `doMap` (read → map → partition → crash-safe write → report), `doReduce` (in progress), RPC helpers |
+| `src/mr/worker.go` | Worker loop, `doMap` (read → map → partition → crash-safe write → report), `doReduce` (read column → sort → group → reduce → crash-safe write → report), RPC helpers |
 | `src/mr/rpc.go` | Shared RPC types and the task-type constants (Map / Reduce / Wait / Done) |
 
 Everything else under `src/` is MIT-provided scaffolding (drivers in `src/main/`, the
@@ -184,8 +190,8 @@ cd ../main
 ./mrworker ../mrapps/wc.so /var/tmp/mr-sock      # worker <plugin.so> <sockname>
 ```
 
-> Note: because the reduce phase is still in progress, the full suite will not pass yet
-> — the map phase builds and runs, and the reduce tests are the next thing to turn green.
+> The full suite passes under the race detector, run repeatedly to shake out
+> timing-dependent bugs: `cd 6.5840/src && go test -race -count=5 ./mr/`.
 
 ---
 
@@ -206,7 +212,7 @@ cd ../main
 
 ## Roadmap
 
-- [~] **Lab 1 — MapReduce** — coordinator done; worker map phase done; reduce phase next.
-- [ ] **Lab 2 — Key/Value store**
+- [x] **Lab 1 — MapReduce** — coordinator, map, and reduce done; all 7 tests green under `-race`.
+- [~] **Lab 2 — Key/Value store** — in progress
 - [ ] **Lab 3 — Raft (2A–2C)** — leader election → log replication → persistence
 - [ ] **Flagship** — a distributed system built on my own Raft
