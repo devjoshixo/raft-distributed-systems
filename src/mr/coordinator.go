@@ -79,6 +79,8 @@ func (c *Coordinator) GetTask(args *GetTaskArgs, reply *GetTaskReply) error {
 				reply.TaskType = ReduceTask
 				reply.NMap = c.nMap
 				reply.NReduce = c.nReduce
+				c.reduceTasks[i].state = "in-progress"
+				c.reduceTasks[i].startTime = time.Now()
 				return nil
 			}
 			if rt.state == "in-progress" {
@@ -143,6 +145,13 @@ func MakeCoordinator(sockname string, files []string, nReduce int) *Coordinator 
 		nMap:        len(files),
 		mapTasks:    make([]Task, len(files)),
 		reduceTasks: make([]Task, nReduce),
+	}
+
+	for i := range c.mapTasks {
+		c.mapTasks[i].state = "idle"
+	}
+	for i := range c.reduceTasks {
+		c.reduceTasks[i].state = "idle"
 	}
 
 	// Your code here.

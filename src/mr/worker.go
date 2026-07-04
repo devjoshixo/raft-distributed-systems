@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/rpc"
 	"os"
+	"sort"
 	"time"
 )
 
@@ -38,7 +39,7 @@ func Worker(sockname string, mapf func(string, string) []KeyValue,
 		case MapTask:
 			doMap(workerreply, mapf)
 		case ReduceTask:
-			doReduce(workerreply)
+			doReduce(workerreply, reducef)
 		case WaitTask:
 			time.Sleep(1 * time.Second)
 		case DoneTask:
@@ -82,7 +83,56 @@ func doMap(worker GetTaskReply, mapf func(string, string) []KeyValue) {
 
 	fmt.Printf("map produced %d pairs\n", len(kva))
 }
-func doReduce(worker GetTaskReply) {}
+
+func doReduce(worker GetTaskReply, reducef func(string, []string) string) {
+	kva := []KeyValue{}
+	for i := 0; i < worker.NMap; i++ {
+		name := fmt.Sprintf("mr-%d-%d", i, worker.TaskID)
+		file, err := os.Open(name)
+		if err != nil {
+			log.Fatalf("Could not read the file")
+		}
+
+		dec := json.NewDecoder(file)
+
+		for {
+			var kv KeyValue
+			if err := dec.Decode(&kv); err != nil {
+				break
+			}
+			kva = append(kva, kv)
+		}
+		file.Close()
+
+	}
+
+	sort.Slice(kva, func(i, j int) bool {
+		return kva[i].Key < kva[j].Key
+	})
+
+	tmpfile, _ := os.CreateTemp(".", "mr-tmp-*")
+
+	i := 0
+	for i < len(kva) {
+		j := i + 1
+		for j < len(kva) && kva[i].Key == kva[j].Key {
+			j++
+		}
+
+		values := []string{}
+		for k := i; k < j; k++ {
+			values = append(values, kva[k].Value)
+		}
+
+		output := reducef(kva[i].Key, values)
+		fmt.Fprintf(tmpfile, "%v %v\n", kva[i].Key, output)
+		i = j
+	}
+
+	tmpfile.Close()
+	os.Rename(tmpfile.Name(), fmt.Sprintf("mr-out-%d", worker.TaskID))
+	reportTask(worker.TaskType, worker.TaskID)
+}
 
 func getTask() GetTaskReply {
 	args := GetTaskArgs{}
