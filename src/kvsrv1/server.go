@@ -1,22 +1,12 @@
 package kvsrv
 
 import (
-	"log"
 	"sync"
 
 	"6.5840/kvsrv1/rpc"
 	"6.5840/labrpc"
 	tester "6.5840/tester1"
 )
-
-const Debug = false
-
-func DPrintf(format string, a ...interface{}) (n int, err error) {
-	if Debug {
-		log.Printf(format, a...)
-	}
-	return
-}
 
 type Entry struct {
 	value   string
@@ -57,6 +47,7 @@ func (kv *KVServer) Get(args *rpc.GetArgs, reply *rpc.GetReply) {
 // If the key doesn't exist, Put installs the value if the
 // args.Version is 0, and returns ErrNoKey otherwise.
 func (kv *KVServer) Put(args *rpc.PutArgs, reply *rpc.PutReply) {
+	Debug(dClient, "S0 Put %v=%v ver=%v", args.Key, args.Value, args.Version)
 	kv.mu.Lock()
 	defer kv.mu.Unlock()
 	entry, ok := kv.data[args.Key]
